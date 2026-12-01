@@ -773,11 +773,13 @@ def _hoja(xl, candidatos):
     return None
 
 
-def _fuente_recepcion():
+def _fuentes_recepcion():
 
-    """(ruta, hoja) de la primera fuente con la hoja de seguimiento."""
+    """[(ruta, hoja)] de todas las fuentes que existan, en orden de prioridad."""
 
     from config import RECEPCION_FUENTES
+
+    out = []
 
     for ruta, hojas in RECEPCION_FUENTES:
 
@@ -797,9 +799,9 @@ def _fuente_recepcion():
 
         if hoja is not None:
 
-            return ruta, hoja
+            out.append((ruta, hoja))
 
-    return None, None
+    return out
 
 
 def _fecha_mixta(v):
@@ -938,16 +940,56 @@ def _cargar_recepciones(ruta, hoja, firma):
 
 def cargar_recepciones():
 
-    """Fechas de despacho / recepción por requisición (una fila por OC o entrega)."""
+    """
+    Fechas de despacho / recepción por requisición (una fila por OC o entrega).
 
-    ruta, hoja = _fuente_recepcion()
+    Se combinan las fuentes: para cada N° de requisición se usan las filas de
+    la fuente de mayor prioridad que la tenga (la hoja SEGUIMIENTO manda; las
+    planillas antiguas solo completan las requisiciones que no aparecen ahí).
+    """
 
-    if ruta is None:
+    fuentes = []
+
+    for ruta, hoja in _fuentes_recepcion():
+
+        d = _cargar_recepciones(str(ruta), hoja, firma_archivo(ruta))
+
+        if not d.empty:
+
+            fuentes.append((f"{ruta.name} › {hoja}", d))
+
+    # para cada requisición: primera fuente que traiga algo (fecha, anulado o
+    # pendiente); si ninguna trae nada, la primera que la tenga
+    elegida = {}
+
+    for paso in ("con_dato", "cualquiera"):
+
+        for k, (nombre, d) in enumerate(fuentes):
+
+            dd = d if paso == "cualquiera" else d[d["Estado recepción"] != "Sin registro"]
+
+            for n in dd["N° requisición"].unique():
+
+                elegida.setdefault(n, k)
+
+    partes, usadas = [], []
+
+    for k, (nombre, d) in enumerate(fuentes):
+
+        sel = d[d["N° requisición"].map(elegida) == k]
+
+        if len(sel):
+
+            partes.append(sel)
+
+            usadas.append(f"{nombre} ({sel['N° requisición'].nunique()} requisiciones)")
+
+    if not partes:
 
         return pd.DataFrame()
 
-    df = _cargar_recepciones(str(ruta), hoja, firma_archivo(ruta))
+    df = pd.concat(partes, ignore_index=True)
 
-    df.attrs["fuente"] = f"{ruta.name} › {hoja}"
+    df.attrs["fuente"] = " + ".join(usadas)
 
     return df
