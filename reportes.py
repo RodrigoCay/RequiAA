@@ -950,6 +950,10 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
 
     recepciones_df = cargar_recepciones()
 
+    st.caption("Fechas de recepción: " + (recepciones_df.attrs.get("fuente", "") if not recepciones_df.empty
+
+               else "no se encontró la hoja SEGUIMIENTO (base_compras.xlsx o Acta comité compras.xlsx)"))
+
     t = filtrar_tipo(tabla_requisiciones(df, comite_df, cotizaciones_df, hoy, recepciones_df), tipo, incluir_anuladas)
 
     if t.empty:

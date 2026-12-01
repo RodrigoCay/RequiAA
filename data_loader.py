@@ -752,17 +752,54 @@ def cargar_cotizaciones():
 # FECHAS DE RECEPCIÓN (planilla de Antonella, hoja 2)
 # =====================================================
 
-def _archivo_recepcion():
+def _hoja(xl, candidatos):
 
-    from config import RECEPCION_FILES
+    """Primer nombre de hoja que exista (sin distinguir mayúsculas) o índice."""
 
-    for ruta in RECEPCION_FILES:
+    nombres = {n.strip().lower(): n for n in xl.sheet_names}
 
-        if Path(ruta).exists():
+    for c in candidatos:
 
-            return Path(ruta)
+        if isinstance(c, int):
+
+            if c < len(xl.sheet_names):
+
+                return xl.sheet_names[c]
+
+        elif c.strip().lower() in nombres:
+
+            return nombres[c.strip().lower()]
 
     return None
+
+
+def _fuente_recepcion():
+
+    """(ruta, hoja) de la primera fuente con la hoja de seguimiento."""
+
+    from config import RECEPCION_FUENTES
+
+    for ruta, hojas in RECEPCION_FUENTES:
+
+        ruta = Path(ruta)
+
+        if not ruta.exists():
+
+            continue
+
+        try:
+
+            hoja = _hoja(pd.ExcelFile(ruta), hojas)
+
+        except Exception:
+
+            continue
+
+        if hoja is not None:
+
+            return ruta, hoja
+
+    return None, None
 
 
 def _fecha_mixta(v):
@@ -809,9 +846,7 @@ def _estado_fila(v):
 
 @st.cache_data(show_spinner=False, max_entries=2)
 
-def _cargar_recepciones(ruta, firma):
-
-    from config import RECEPCION_SHEET
+def _cargar_recepciones(ruta, hoja, firma):
 
     if ruta is None:
 
@@ -819,17 +854,34 @@ def _cargar_recepciones(ruta, firma):
 
     try:
 
-        xl = pd.ExcelFile(ruta)
-
-        hoja = RECEPCION_SHEET if RECEPCION_SHEET in xl.sheet_names else xl.sheet_names[min(1, len(xl.sheet_names) - 1)]
-
-        d = pd.read_excel(xl, sheet_name=hoja)
+        crudo = pd.read_excel(ruta, sheet_name=hoja, header=None)
 
     except Exception:
 
         return pd.DataFrame()
 
-    d.columns = [str(c).strip() for c in d.columns]
+    # fila de encabezados: la primera que tenga "solicitud" y "recepci"
+    fila = None
+
+    for i in range(min(20, len(crudo))):
+
+        txt = " ".join(str(v).lower() for v in crudo.iloc[i].tolist())
+
+        if "solicitud" in txt and "recepci" in txt:
+
+            fila = i
+
+            break
+
+    if fila is None:
+
+        return pd.DataFrame()
+
+    d = crudo.iloc[fila + 1:].copy()
+
+    d.columns = [str(c).strip() if pd.notna(c) else f"Unnamed_{k}" for k, c in enumerate(crudo.iloc[fila])]
+
+    d = d.dropna(how="all")
 
     d = d.loc[:, ~d.columns.str.startswith("Unnamed")]
 
@@ -888,6 +940,14 @@ def cargar_recepciones():
 
     """Fechas de despacho / recepción por requisición (una fila por OC o entrega)."""
 
-    ruta = _archivo_recepcion()
+    ruta, hoja = _fuente_recepcion()
 
-    return _cargar_recepciones(str(ruta) if ruta else None, firma_archivo(ruta) if ruta else None)
+    if ruta is None:
+
+        return pd.DataFrame()
+
+    df = _cargar_recepciones(str(ruta), hoja, firma_archivo(ruta))
+
+    df.attrs["fuente"] = f"{ruta.name} › {hoja}"
+
+    return df

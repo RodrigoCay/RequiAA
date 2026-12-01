@@ -28,18 +28,24 @@ INFO_SHEET = "Info"
 COMITE_SHEET = "Comité"
 
 # =========================================================
-# FECHAS DE RECEPCIÓN (planilla de seguimiento de Antonella)
+# FECHAS DE RECEPCIÓN (hoja "SEGUIMIENTO" del acta de comité)
 # =========================================================
-# Se usa el primer archivo que exista. La hoja con las fechas es la 2ª
-# ("Hoja2"): N° solicitud, Fechas despacho, Fecha probable recepcion,
-# Fecha Recepcion. Para actualizar, subir el archivo con el mismo nombre.
+# Se usa la primera fuente que exista y tenga la hoja:
+#   1) base_compras.xlsx, hoja "Seguimiento" (la copia actualizar_base.py
+#      desde la hoja SEGUIMIENTO de "Acta comité compras.xlsx")
+#   2) "Acta comité compras.xlsx" subido al repo, hoja "SEGUIMIENTO"
+#   3) planillas antiguas de prueba (hoja 2)
+# Columnas usadas: N° solicitud, Fechas despacho, Fecha probable
+# recepcion, Fecha Recepcion (y N°OC si viene).
 
-RECEPCION_FILES = [
-    BASE_DIR / "Fechas recepcion.xlsx",
-    BASE_DIR / "Prueba fechas antonella.xlsx",
+ARCHIVO_ACTA_COMITE = BASE_DIR / "Acta comité compras.xlsx"
+
+RECEPCION_FUENTES = [
+    (EXCEL_FILE, ["Seguimiento", "SEGUIMIENTO"]),
+    (ARCHIVO_ACTA_COMITE, ["SEGUIMIENTO", "Seguimiento"]),
+    (BASE_DIR / "Fechas recepcion.xlsx", ["SEGUIMIENTO", "Hoja2", 1]),
+    (BASE_DIR / "Prueba fechas antonella.xlsx", ["SEGUIMIENTO", "Hoja2", 1]),
 ]
-
-RECEPCION_SHEET = "Hoja2"
 
 # =========================================================
 # ARCHIVO DE DETALLE DE OC (ítems por solicitud)
