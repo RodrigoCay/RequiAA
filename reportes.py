@@ -50,18 +50,21 @@ TIPOS_REPORTE = {
         "Requisiciones que aún no tienen cotización.",
 
     "Con OC, falta entrega":
-        "Tienen OC emitida y falta la entrega de al menos una.",
+        "Tienen OC emitida y no figuran recibidas (o solo parcialmente) en la planilla de recepción.",
 
     "Aprobación parcial":
         "Alguna parte de la requisición quedó aprobada parcialmente.",
 
     "Pendientes (todo lo no cerrado)":
-        "Todo lo que no está en Proceso Completo ni Anulado.",
+        "Todo lo que no está recibido, en Proceso Completo ni Anulado.",
 
     "Todas las requisiciones":
         "Todas las requisiciones con los filtros aplicados.",
 
 }
+
+# Etapas que se consideran cerradas (no pendientes)
+CERRADAS = ["Anulada", "Proceso completo", "Recibida"]
 
 TRAMOS = [(-1, 7, "0 a 7 días"), (7, 15, "8 a 15 días"), (15, 30, "16 a 30 días"),
           (30, 60, "31 a 60 días"), (60, 10**6, "Más de 60 días")]
@@ -210,6 +213,70 @@ def _resumen_comite(comite_df):
     return out
 
 
+def _resumen_recepcion(recep_df):
+
+    """Una fila por requisición desde la planilla de recepción (hoja 2)."""
+
+    cols = ["N° requisición", "Estado recepción", "Fecha despacho", "Fecha probable recepción",
+
+            "Primera recepción", "Fecha recepción", "Entregas registradas", "OC en planilla recepción"]
+
+    if recep_df is None or recep_df.empty:
+
+        return pd.DataFrame(columns=cols)
+
+    r = recep_df.copy()
+
+    def estado(s):
+
+        v = set(s)
+
+        if v <= {"Anulado"}:
+
+            return "Anulada"
+
+        if "Recibido" in v and "Pendiente" in v:
+
+            return "Parcial"
+
+        if "Recibido" in v:
+
+            return "Recibida"
+
+        if "Pendiente" in v:
+
+            return "Pendiente"
+
+        return "Sin registro"
+
+    # anulados no cuentan como entrega si hay otras filas
+    g = r.groupby("N° requisición")
+
+    out = pd.DataFrame({
+
+        "Estado recepción": g["Estado recepción"].apply(
+
+            lambda s: estado(s[s != "Anulado"]) if (s != "Anulado").any() else "Anulada"),
+
+        "Fecha despacho": g["Fecha despacho"].max(),
+
+        "Fecha probable recepción": g["Fecha probable recepción"].max(),
+
+        "Primera recepción": g["Fecha recepción"].min(),
+
+        "Fecha recepción": g["Fecha recepción"].max(),
+
+        "Entregas registradas": g["Fecha recepción"].count(),
+
+        "OC en planilla recepción": g["OC (planilla recepción)"].apply(
+
+            lambda s: _unicos(s.map(lambda v: str(int(v)) if isinstance(v, (int, float)) and pd.notna(v) else v), ", ")),
+
+    }).reset_index()
+
+    return out[cols]
+
+
 def _etapa(r):
 
     if r["Anulada"]:
@@ -220,9 +287,21 @@ def _etapa(r):
 
         est = r["Estado"]
 
-        if "Falta entrega" in est:
+        rec = r.get("Estado recepción")
 
-            return "OC emitida, falta entrega"
+        if "Falta entrega" in est or "Proceso Completo" not in est:
+
+            if rec == "Recibida":
+
+                return "Recibida"
+
+            if rec == "Parcial":
+
+                return "Recepción parcial"
+
+            if "Falta entrega" in est:
+
+                return "OC emitida, falta entrega"
 
         if "Proceso Completo" in est:
 
@@ -257,7 +336,7 @@ def _etapa(r):
     return "Cotizada, sin pasar a comité"
 
 
-def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None):
+def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df=None):
 
     """Agrupa la base (una fila por OC) en una fila por requisición."""
 
@@ -396,12 +475,22 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None):
 
     t["N° cotizaciones"] = t["N° cotizaciones"].fillna(0).astype(int)
 
+    # ---------- recepción (planilla de Antonella, hoja 2) ----------
+    t = t.merge(_resumen_recepcion(recepciones_df), on="N° requisición", how="left")
+
+    t["Estado recepción"] = t["Estado recepción"].fillna("Sin registro")
+
+    t["Entregas registradas"] = t["Entregas registradas"].fillna(0).astype(int)
+
     # ---------- días ----------
     hoy_s = pd.Series(hoy, index=t.index)
 
     fin_eval = t["Fecha primera OC"].fillna(hoy_s)
 
-    t["Antigüedad (días)"] = _dias(t["Fecha Requisición"], hoy_s)
+    # si ya se recibió, la antigüedad se mide hasta la recepción
+    fin = t["Fecha recepción"].where(t["Estado recepción"] == "Recibida").fillna(hoy_s)
+
+    t["Antigüedad (días)"] = _dias(t["Fecha Requisición"], fin).clip(lower=0)
 
     t["Días req. → cotización"] = _dias(t["Fecha Requisición"], t["Fecha Cotización"])
 
@@ -414,6 +503,14 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None):
     t["Días req. → OC"] = _dias(t["Fecha Requisición"], t["Fecha primera OC"])
 
     t["Días para fecha límite"] = _dias(hoy_s, t["Fecha límite de entrega"])
+
+    t["Días OC → recepción"] = _dias(t["Fecha primera OC"], t["Fecha recepción"])
+
+    t["Días req. → recepción (ciclo total)"] = _dias(t["Fecha Requisición"], t["Fecha recepción"])
+
+    t["Días atraso vs. fecha límite"] = _dias(t["Fecha límite de entrega"], t["Fecha recepción"])
+
+    t["Días atraso vs. recepción probable"] = _dias(t["Fecha probable recepción"], t["Fecha recepción"])
 
     t["Tramo antigüedad"] = t["Antigüedad (días)"].apply(_tramo)
 
@@ -428,9 +525,11 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None):
 
         a = []
 
-        abierta = r["Etapa actual"] not in ("Anulada", "Proceso completo")
+        abierta = r["Etapa actual"] not in CERRADAS
 
-        if abierta and pd.notna(r["Días para fecha límite"]) and r["Días para fecha límite"] < 0 and pd.isna(r["Fecha de entrega"]):
+        recibida = r["Estado recepción"] == "Recibida"
+
+        if abierta and not recibida and pd.notna(r["Días para fecha límite"]) and r["Días para fecha límite"] < 0 and pd.isna(r["Fecha de entrega"]):
 
             a.append(f"Fecha límite vencida hace {int(-r['Días para fecha límite'])} días")
 
@@ -453,6 +552,26 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None):
         if not r["Tiene OC"] and "Proceso Completo" in r["Estado"]:
 
             a.append("Estado 'Proceso Completo' sin OC registrada (revisar base)")
+
+        if r["Tiene OC"] and abierta and not recibida and pd.notna(r["Fecha probable recepción"]) and r["Fecha probable recepción"] < hoy:
+
+            a.append(f"Recepción probable vencida hace {(hoy - r['Fecha probable recepción']).days} días")
+
+        if pd.notna(r["Días req. → recepción (ciclo total)"]) and r["Días req. → recepción (ciclo total)"] < 0:
+
+            a.append("Recepción anterior a la fecha de requisición (revisar fechas)")
+
+        elif pd.notna(r["Días OC → recepción"]) and r["Días OC → recepción"] < 0:
+
+            a.append("Recibida antes de la OC (OC regularizada después)")
+
+        if r["Tiene OC"] and r["Estado recepción"] == "Anulada" and r["Etapa actual"] not in CERRADAS:
+
+            a.append("Anulada en planilla de recepción, base con OC vigente")
+
+        if pd.notna(r["Días atraso vs. fecha límite"]) and r["Días atraso vs. fecha límite"] > 0:
+
+            a.append(f"Recibida {int(r['Días atraso vs. fecha límite'])} días después de la fecha límite")
 
         if not r["Tiene OC"] and r["N° de comités"] >= 3:
 
@@ -481,9 +600,17 @@ COLUMNAS_REPORTE = [
 
     "Fecha primera OC", "Fecha límite de entrega", "Fecha de entrega",
 
+    "Estado recepción", "Fecha despacho", "Fecha probable recepción", "Primera recepción", "Fecha recepción",
+
+    "Entregas registradas", "OC en planilla recepción",
+
     "Antigüedad (días)", "Tramo antigüedad", "Días req. → cotización", "Días cotización → 1er comité",
 
     "Días en evaluación", "Días desde último comité", "Días req. → OC", "Días para fecha límite",
+
+    "Días OC → recepción", "Días req. → recepción (ciclo total)", "Días atraso vs. fecha límite",
+
+    "Días atraso vs. recepción probable",
 
     "Ítems solicitados", "N° cotizaciones", "Proveedores cotizados", "Monto cotización",
 
@@ -526,7 +653,7 @@ def filtrar_tipo(t, tipo, incluir_anuladas=False):
 
     if tipo == "Con OC, falta entrega":
 
-        return t[e == "OC emitida, falta entrega"]
+        return t[e.isin(["OC emitida, falta entrega", "Recepción parcial"])]
 
     if tipo == "Aprobación parcial":
 
@@ -534,7 +661,7 @@ def filtrar_tipo(t, tipo, incluir_anuladas=False):
 
     if tipo == "Pendientes (todo lo no cerrado)":
 
-        return t[~e.isin(["Anulada", "Proceso completo"])]
+        return t[~e.isin(CERRADAS)]
 
     return t
 
@@ -566,7 +693,8 @@ def _conteo(t, col, nombre):
     return d.sort_values("Requisiciones", ascending=False).reset_index(drop=True)
 
 
-def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizaciones_df, detalle_oc_df, hoy=None):
+def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizaciones_df, detalle_oc_df, hoy=None,
+                  recepciones_df=None):
 
     hoy = hoy or _hoy()
 
@@ -577,11 +705,17 @@ def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizacione
         ["Antigüedad (días)", "N° requisición"], ascending=[False, True])
 
     # -------- Resumen --------
-    abiertas = t[~t["Etapa actual"].isin(["Anulada", "Proceso completo"])]
+    abiertas = t[~t["Etapa actual"].isin(CERRADAS)]
 
     def prom(col):
 
-        v = t[col].mean()
+        s_ = t[col]
+
+        if "recepción" in col:
+
+            s_ = s_[s_ >= 0]   # fechas inconsistentes (recepción antes de OC/req.) no cuentan
+
+        v = s_.mean()
 
         return "—" if pd.isna(v) else f"{v:.1f}"
 
@@ -633,6 +767,12 @@ def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizacione
 
         ("Promedio días requisición → OC", prom("Días req. → OC")),
 
+        ("Promedio días OC → recepción", prom("Días OC → recepción")),
+
+        ("Promedio días requisición → recepción (ciclo total)", prom("Días req. → recepción (ciclo total)")),
+
+        ("Recibidas después de la fecha límite", n((t["Días atraso vs. fecha límite"] > 0).sum())),
+
         ("Sin pasar nunca por comité", n((t["N° de comités"] == 0).sum())),
 
     ], columns=["Indicador de tiempo", "Valor"])
@@ -649,7 +789,9 @@ def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizacione
 
              .str.replace(r"vencida hace \d+ días", "vencida", regex=True)
 
-             .str.replace(r"Pasó \d+ veces", "Pasó 3 o más veces", regex=True).value_counts().rename_axis("Alerta")
+             .str.replace(r"Pasó \d+ veces", "Pasó 3 o más veces", regex=True)
+
+             .str.replace(r"Recibida \d+ días después", "Recibida días después", regex=True).value_counts().rename_axis("Alerta")
 
              .reset_index(name="Requisiciones"))
 
@@ -687,7 +829,9 @@ def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizacione
 
          "semaforo": {"Antigüedad (días)": (15, 30), "Días en evaluación": (7, 15),
 
-                      "Días desde último comité": (7, 14), "Días cotización → 1er comité": (7, 14)},
+                      "Días desde último comité": (7, 14), "Días cotización → 1er comité": (7, 14),
+
+                      "Días OC → recepción": (7, 15), "Días atraso vs. fecha límite": (0, 7)},
 
          "anchos": {"Historial comité": 60, "Aprobado en comité": 50, "Alertas": 34, "Comentario último comité": 40,
 
@@ -712,6 +856,16 @@ def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizacione
             d.insert(0, "N° requisición", d["LLave"].map(nro))
 
         return d.drop(columns=["LLave", *cols_quitar], errors="ignore")
+
+    if recepciones_df is not None and not recepciones_df.empty:
+
+        rc = recepciones_df[recepciones_df["N° requisición"].isin(t["N° requisición"])]
+
+        if not rc.empty:
+
+            hojas.append({"nombre": "Recepciones", "df": rc.sort_values(["N° requisición", "Fecha recepción"]),
+
+                          "nota": "Planilla de recepción (hoja 2): una fila por OC / entrega", "totales": False})
 
     hc = sub(comite_df)
 
@@ -792,7 +946,11 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
 
     hoy = _hoy()
 
-    t = filtrar_tipo(tabla_requisiciones(df, comite_df, cotizaciones_df, hoy), tipo, incluir_anuladas)
+    from data_loader import cargar_recepciones
+
+    recepciones_df = cargar_recepciones()
+
+    t = filtrar_tipo(tabla_requisiciones(df, comite_df, cotizaciones_df, hoy, recepciones_df), tipo, incluir_anuladas)
 
     if t.empty:
 
@@ -830,6 +988,8 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
 
         "Aprobado en comité", "Monto aprobado (neto)",
 
+        "Fecha primera OC", "Estado recepción", "Fecha recepción", "Días OC → recepción",
+
         "Antigüedad (días)", "Días en evaluación", "Monto cotización", "Alertas", "Comentario último comité",
 
     ]
@@ -854,6 +1014,10 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
 
             "Fecha último comité (acta)": st.column_config.DateColumn(format="DD-MM-YYYY"),
 
+            "Fecha primera OC": st.column_config.DateColumn(format="DD-MM-YYYY"),
+
+            "Fecha recepción": st.column_config.DateColumn(format="DD-MM-YYYY"),
+
         },
 
     )
@@ -872,7 +1036,8 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
 
         "Descargar reporte (.xlsx)",
 
-        generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizaciones_df, detalle_oc_df, hoy),
+        generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizaciones_df, detalle_oc_df, hoy,
+                      recepciones_df),
 
         file_name="".join(ch for ch in nombre if ch.isalnum() or ch in "._-"),
 

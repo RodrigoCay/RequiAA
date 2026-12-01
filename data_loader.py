@@ -746,3 +746,148 @@ def cargar_comite():
 def cargar_cotizaciones():
 
     return _cargar_cotizaciones(firma_archivo(DETALLE_OC_FILE))
+
+
+# =====================================================
+# FECHAS DE RECEPCIÓN (planilla de Antonella, hoja 2)
+# =====================================================
+
+def _archivo_recepcion():
+
+    from config import RECEPCION_FILES
+
+    for ruta in RECEPCION_FILES:
+
+        if Path(ruta).exists():
+
+            return Path(ruta)
+
+    return None
+
+
+def _fecha_mixta(v):
+
+    """Fecha que puede venir como fecha, número de serie de Excel o texto."""
+
+    if v is None or (not isinstance(v, str) and pd.isna(v)):
+
+        return pd.NaT
+
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+
+        if 20000 < v < 80000:
+
+            return pd.Timestamp("1899-12-30") + pd.Timedelta(days=float(v))
+
+        return pd.NaT
+
+    if isinstance(v, str):
+
+        return pd.to_datetime(v.strip(), errors="coerce", dayfirst=True)
+
+    return pd.to_datetime(v, errors="coerce")
+
+
+def _estado_fila(v):
+
+    if pd.notna(_fecha_mixta(v)):
+
+        return "Recibido"
+
+    txt = str(v).strip().lower() if isinstance(v, str) else ""
+
+    if "anul" in txt:
+
+        return "Anulado"
+
+    if "pend" in txt:
+
+        return "Pendiente"
+
+    return "Sin registro"
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+
+def _cargar_recepciones(ruta, firma):
+
+    from config import RECEPCION_SHEET
+
+    if ruta is None:
+
+        return pd.DataFrame()
+
+    try:
+
+        xl = pd.ExcelFile(ruta)
+
+        hoja = RECEPCION_SHEET if RECEPCION_SHEET in xl.sheet_names else xl.sheet_names[min(1, len(xl.sheet_names) - 1)]
+
+        d = pd.read_excel(xl, sheet_name=hoja)
+
+    except Exception:
+
+        return pd.DataFrame()
+
+    d.columns = [str(c).strip() for c in d.columns]
+
+    d = d.loc[:, ~d.columns.str.startswith("Unnamed")]
+
+    def col(*claves, excluir=()):
+
+        for c in d.columns:
+
+            n = c.lower()
+
+            if all(k in n for k in claves) and not any(e in n for e in excluir):
+
+                return c
+
+        return None
+
+    c_sol = col("solicitud", excluir=("fecha",))
+
+    c_rec = col("recepci", excluir=("probable",))
+
+    if c_sol is None or c_rec is None:
+
+        return pd.DataFrame()
+
+    out = pd.DataFrame({
+
+        "N° requisición": pd.to_numeric(
+
+            d[c_sol].astype(str).str.extract(r"^\s*(\d+)")[0], errors="coerce"),
+
+        "Solicitud (planilla recepción)": d[c_sol].astype(str).str.strip(),
+
+        "OC (planilla recepción)": d[col("oc", excluir=("fecha", "envío", "envio"))] if col("oc", excluir=("fecha", "envío", "envio")) else pd.NA,
+
+        "Fecha despacho": d[col("despacho")].map(_fecha_mixta) if col("despacho") else pd.NaT,
+
+        "Fecha probable recepción": d[col("probable")].map(_fecha_mixta) if col("probable") else pd.NaT,
+
+        "Fecha recepción": d[c_rec].map(_fecha_mixta),
+
+        "Estado recepción": d[c_rec].map(_estado_fila),
+
+    })
+
+    out = out[out["N° requisición"].notna()].copy()
+
+    out["N° requisición"] = out["N° requisición"].astype(int)
+
+    for c in ["Fecha despacho", "Fecha probable recepción", "Fecha recepción"]:
+
+        out[c] = pd.to_datetime(out[c], errors="coerce")
+
+    return out.reset_index(drop=True)
+
+
+def cargar_recepciones():
+
+    """Fechas de despacho / recepción por requisición (una fila por OC o entrega)."""
+
+    ruta = _archivo_recepcion()
+
+    return _cargar_recepciones(str(ruta) if ruta else None, firma_archivo(ruta) if ruta else None)

@@ -28,6 +28,20 @@ INFO_SHEET = "Info"
 COMITE_SHEET = "Comité"
 
 # =========================================================
+# FECHAS DE RECEPCIÓN (planilla de seguimiento de Antonella)
+# =========================================================
+# Se usa el primer archivo que exista. La hoja con las fechas es la 2ª
+# ("Hoja2"): N° solicitud, Fechas despacho, Fecha probable recepcion,
+# Fecha Recepcion. Para actualizar, subir el archivo con el mismo nombre.
+
+RECEPCION_FILES = [
+    BASE_DIR / "Fechas recepcion.xlsx",
+    BASE_DIR / "Prueba fechas antonella.xlsx",
+]
+
+RECEPCION_SHEET = "Hoja2"
+
+# =========================================================
 # ARCHIVO DE DETALLE DE OC (ítems por solicitud)
 # =========================================================
 
