@@ -353,11 +353,22 @@ FILTROS = [
 ]
 
 
+_fechas_req = pd.to_datetime(df[COLUMNAS["fecha_req"]], errors="coerce").dropna()
+
+FECHA_MIN = _fechas_req.min().date() if len(_fechas_req) else None
+
+FECHA_MAX = _fechas_req.max().date() if len(_fechas_req) else None
+
+
 def limpiar_filtros():
 
     for clave, _ in FILTROS:
 
         st.session_state[f"filtro_{clave}"] = []
+
+    if FECHA_MIN:
+
+        st.session_state["filtro_fecha_req"] = (FECHA_MIN, FECHA_MAX)
 
 
 total_registros = len(df)
@@ -402,11 +413,72 @@ with st.container(border=True):
 
         )
 
+    # Rango de fecha de la requisición (la fecha que trae el archivo de requisición)
+    rango_fecha = None
+
+    if FECHA_MIN:
+
+        f1, f2 = st.columns([2, 4], vertical_alignment="bottom")
+
+        if "filtro_fecha_req" not in st.session_state:
+
+            st.session_state["filtro_fecha_req"] = (FECHA_MIN, FECHA_MAX)
+
+        valor = f1.date_input(
+
+            "Fecha de requisición (desde – hasta)",
+
+            min_value=FECHA_MIN,
+
+            max_value=max(FECHA_MAX, pd.Timestamp.now().date()),
+
+            format="DD/MM/YYYY",
+
+            key="filtro_fecha_req",
+
+        )
+
+        if isinstance(valor, (list, tuple)) and len(valor) == 2:
+
+            desde, hasta = valor
+
+        elif isinstance(valor, (list, tuple)) and len(valor) == 1:
+
+            desde, hasta = valor[0], FECHA_MAX
+
+        else:
+
+            desde, hasta = FECHA_MIN, FECHA_MAX
+
+        if (desde, hasta) != (FECHA_MIN, FECHA_MAX):
+
+            rango_fecha = (desde, hasta)
+
+            f2.caption(
+
+                f"Filtrando requisiciones del {desde:%d-%m-%Y} al {hasta:%d-%m-%Y}. "
+
+                "Las requisiciones sin fecha quedan fuera mientras el rango esté acotado."
+
+            )
+
 # Texto de filtros para el encabezado de los Excel descargados
 st.session_state["_filtros_txt"] = "  ·  ".join(
     f"{etiqueta}: {', '.join(map(str, seleccion[clave]))}"
     for clave, etiqueta in FILTROS if seleccion.get(clave)
-) or "Sin filtros (todos los registros)"
+)
+
+if rango_fecha:
+
+    st.session_state["_filtros_txt"] = "  ·  ".join(filter(None, [
+
+        st.session_state["_filtros_txt"],
+
+        f"Fecha requisición: {rango_fecha[0]:%d-%m-%Y} a {rango_fecha[1]:%d-%m-%Y}",
+
+    ]))
+
+st.session_state["_filtros_txt"] = st.session_state["_filtros_txt"] or "Sin filtros (todos los registros)"
 
 # =====================================================
 # APLICAR FILTROS
@@ -429,6 +501,12 @@ df = aplicar_filtros(
     seleccion["tipo_pago"]
 
 )
+
+if rango_fecha:
+
+    _f = pd.to_datetime(df[COLUMNAS["fecha_req"]], errors="coerce")
+
+    df = df[(_f >= pd.Timestamp(rango_fecha[0])) & (_f <= pd.Timestamp(rango_fecha[1]))]
 
 # =====================================================
 # INFORMACIÓN DEL ARCHIVO
