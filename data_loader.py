@@ -12,6 +12,10 @@ Carga y preparación de datos
 =========================================================
 """
 
+import difflib
+import re
+import unicodedata
+
 import pandas as pd
 import streamlit as st
 from pathlib import Path
@@ -425,6 +429,8 @@ def _cargar_datos(firma):
 
     df = completar_entregas(df)
 
+    df[COLUMNAS["tipo_pago"]] = df[COLUMNAS["tipo_pago"]].map(normalizar_pago)
+
     df = crear_columnas(df)
 
     return df
@@ -633,6 +639,11 @@ def _cargar_cotizaciones(firma):
         errors="coerce"
 
     )
+
+    c_pago = COLUMNAS_COTIZACIONES["tipo_pago"]
+
+    if c_pago in cotizaciones:
+        cotizaciones[c_pago] = cotizaciones[c_pago].map(normalizar_pago)
 
     return cotizaciones
 
@@ -1184,3 +1195,24 @@ def faltantes_parciales():
         out[llave] = " · ".join(partes)
 
     return out
+
+
+# =====================================================
+# TIPO DE PAGO
+# =====================================================
+
+def normalizar_pago(v):
+    """
+    Unifica el tipo de pago: 'creedito' -> CREDITO; 'contada' y
+    'transferencia' -> CONTADO. Lo que no se reconoce queda como viene.
+    """
+    if v is None or (not isinstance(v, str) and pd.isna(v)):
+        return v
+    t = unicodedata.normalize("NFD", str(v).lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    tipos = set()
+    for p in re.findall(r"[a-z]+", t):
+        for modelo, tipo in (("credito", "CREDITO"), ("contado", "CONTADO"), ("transferencia", "CONTADO")):
+            if difflib.SequenceMatcher(None, p, modelo).ratio() >= 0.85:
+                tipos.add(tipo)
+    return tipos.pop() if len(tipos) == 1 else v
