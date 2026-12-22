@@ -423,6 +423,8 @@ def _cargar_datos(firma):
 
     df = convertir_tiempo(df)
 
+    df = completar_entregas(df)
+
     df = crear_columnas(df)
 
     return df
@@ -907,6 +909,10 @@ def _cargar_recepciones(ruta, hoja, firma):
 
         return pd.DataFrame()
 
+    # en SEGUIMIENTO la columna del N° de OC se titula solo "N°"
+    c_oc = next((c for c in d.columns if c.lower().replace(" ", "") in ("n°", "nº", "n°oc", "nºoc")), None) \
+        or col("oc", excluir=("fecha", "envío", "envio", "recepci"))
+
     out = pd.DataFrame({
 
         "N° requisición": pd.to_numeric(
@@ -915,7 +921,7 @@ def _cargar_recepciones(ruta, hoja, firma):
 
         "Solicitud (planilla recepción)": d[c_sol].astype(str).str.strip(),
 
-        "OC (planilla recepción)": d[col("oc", excluir=("fecha", "envío", "envio"))] if col("oc", excluir=("fecha", "envío", "envio")) else pd.NA,
+        "OC (planilla recepción)": d[c_oc] if c_oc else pd.NA,
 
         "Fecha despacho": d[col("despacho")].map(_fecha_mixta) if col("despacho") else pd.NaT,
 
@@ -991,5 +997,92 @@ def cargar_recepciones():
     df = pd.concat(partes, ignore_index=True)
 
     df.attrs["fuente"] = " + ".join(usadas)
+
+    return df
+
+
+# =====================================================
+# FECHA DE ENTREGA DE LA BASE
+# =====================================================
+
+def _entregas_historicas():
+
+    """Entregas antiguas que no están en SEGUIMIENTO: {N° requisición: fecha}."""
+
+    from config import ENTREGAS_HISTORICAS_FILE
+
+    if not Path(ENTREGAS_HISTORICAS_FILE).exists():
+        return {}
+
+    h = pd.read_csv(ENTREGAS_HISTORICAS_FILE, sep=";", encoding="utf-8-sig", dtype=str)
+
+    fechas = pd.to_datetime(h["Fecha de entrega"], format="%d-%m-%Y", errors="coerce")
+
+    return {int(n): f for n, f in zip(h["N° requisición"], fechas) if pd.notna(f)}
+
+
+def completar_entregas(df):
+
+    """
+    Llena "Fecha de entrega" cuando la base no la trae, con la fecha de
+    recepción de la hoja SEGUIMIENTO (y, para las antiguas, el histórico).
+
+    - Se usa la fila de la misma OC; si el N° no calza, la última recepción
+      de la requisición, salvo que tenga otra fila todavía sin recibir.
+    - Con fecha de entrega el estado pasa a "Proceso Completo", excepto
+      "Anulado" y "Aprobación parcial" (misma regla de actualizar_base.py).
+    """
+
+    import re
+
+    import numpy as np
+
+    c_ent, c_est = COLUMNAS["fecha_entrega"], COLUMNAS["estado"]
+    c_req, c_tie = COLUMNAS["fecha_req"], COLUMNAS["tiempo"]
+
+    rec = cargar_recepciones()
+    hist = _entregas_historicas()
+    hoy = pd.Timestamp.today().normalize() + pd.Timedelta(days=1)
+
+    filas = {}
+    if not rec.empty:
+        for n, oc, f, est in zip(rec["N° requisición"], rec["OC (planilla recepción)"],
+                                 rec["Fecha recepción"], rec["Estado recepción"]):
+            texto_oc = "" if pd.isna(oc) else re.sub(r"\.0$", "", str(oc))
+            ocs = {int(x) for x in re.findall(r"\d+", texto_oc)} - {0}
+            filas.setdefault(int(n), []).append((ocs, f if pd.notna(f) and f <= hoy else pd.NaT, est))
+
+    def buscar(n, oc):
+        if pd.isna(n):
+            return pd.NaT
+        todas = filas.get(int(n), [])
+        propias = [x for x in todas if pd.notna(oc) and int(oc) in x[0]]
+        usar = [x for x in (propias or todas) if x[2] != "Anulado"]
+        fechas = [x[1] for x in usar if pd.notna(x[1])]
+        if fechas and len(fechas) == len(usar):
+            return max(fechas)
+        if not any(x[2] in ("Recibido", "Anulado") for x in todas):
+            return hist.get(int(n), pd.NaT)
+        return pd.NaT
+
+    numeros = pd.to_numeric(df[COLUMNAS["nro_orden"]], errors="coerce")
+    ocs = (pd.to_numeric(df["N° OC"], errors="coerce") if "N° OC" in df
+           else pd.Series(np.nan, index=df.index))
+
+    nuevas = pd.to_datetime(pd.Series([buscar(n, o) for n, o in zip(numeros, ocs)], index=df.index))
+    falta = df[c_ent].isna() & nuevas.notna()
+
+    df[c_ent] = pd.to_datetime(df[c_ent]).fillna(nuevas)
+
+    df.loc[falta & ~df[c_est].isin(["Anulado", "Aprobación parcial", "Proceso Completo"]), c_est] = "Proceso Completo"
+
+    # tiempo de ciclo en días hábiles, igual que actualizar_base.py
+    ok = falta & df[c_tie].isna() & df[c_req].notna() & (df[c_ent] >= df[c_req])
+    if ok.any():
+        dias = np.busday_count(
+            df.loc[ok, c_req].values.astype("datetime64[D]"),
+            (df.loc[ok, c_ent] + pd.Timedelta(days=1)).values.astype("datetime64[D]"))
+        df[c_tie] = df[c_tie].astype(float)
+        df.loc[ok, c_tie] = dias.astype(float)
 
     return df

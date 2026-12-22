@@ -47,6 +47,9 @@ RECEPCION_FUENTES = [
     (BASE_DIR / "Prueba fechas antonella.xlsx", ["SEGUIMIENTO", "Hoja2", 1]),
 ]
 
+# Entregas de solicitudes antiguas que no están en SEGUIMIENTO
+ENTREGAS_HISTORICAS_FILE = BASE_DIR / "entregas_historicas.csv"
+
 # =========================================================
 # ARCHIVO DE DETALLE DE OC (ítems por solicitud)
 # =========================================================
