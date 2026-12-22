@@ -291,6 +291,11 @@ def _etapa(r):
 
         if "Falta entrega" in est or "Proceso Completo" not in est:
 
+            # aprobación parcial: llegó algo, pero todavía faltan cosas
+            if rec == "Recibida" and "Aprobación parcial" in est:
+
+                return "Recepción parcial"
+
             if rec == "Recibida":
 
                 return "Recibida"
@@ -488,7 +493,12 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
     fin_eval = t["Fecha primera OC"].fillna(hoy_s)
 
     # si ya se recibió, la antigüedad se mide hasta la recepción
-    fin = t["Fecha recepción"].where(t["Estado recepción"] == "Recibida").fillna(hoy_s)
+    # (en aprobación parcial sigue corriendo: todavía faltan cosas)
+    es_parcial = t["Estado"].str.contains("Aprobación parcial", na=False)
+    fin = t["Fecha recepción"].where((t["Estado recepción"] == "Recibida") & ~es_parcial).fillna(hoy_s)
+
+    from data_loader import faltantes_parciales
+    t["Falta por recibir"] = t["LLave"].map(faltantes_parciales())
 
     t["Antigüedad (días)"] = _dias(t["Fecha Requisición"], fin).clip(lower=0)
 
@@ -565,6 +575,10 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
 
             a.append("Recibida antes de la OC (OC regularizada después)")
 
+        if r["Etapa actual"] == "Recepción parcial":
+
+            a.append("Entrega parcial: faltan cosas por completar")
+
         if r["Tiene OC"] and r["Estado recepción"] == "Anulada" and r["Etapa actual"] not in CERRADAS:
 
             a.append("Anulada en planilla de recepción, base con OC vigente")
@@ -580,6 +594,9 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
         return "; ".join(a)
 
     t["Alertas"] = t.apply(alertas, axis=1)
+
+    # en aprobación parcial lo recibido es solo una parte
+    t.loc[es_parcial & (t["Estado recepción"] == "Recibida"), "Estado recepción"] = "Parcial"
 
     return t
 
@@ -598,7 +615,7 @@ COLUMNAS_REPORTE = [
 
     "Aprobado en comité", "Comité de aprobación", "Fecha aprobación", "Monto aprobado (neto)",
 
-    "Fecha primera OC", "Fecha límite de entrega", "Fecha de entrega",
+    "Fecha primera OC", "Fecha límite de entrega", "Fecha de entrega", "Falta por recibir",
 
     "Estado recepción", "Fecha despacho", "Fecha probable recepción", "Primera recepción", "Fecha recepción",
 
@@ -833,7 +850,7 @@ def generar_excel(t, tipo, filtros_txt, comite_df, requisiciones_df, cotizacione
 
                       "Días OC → recepción": (7, 15), "Días atraso vs. fecha límite": (0, 7)},
 
-         "anchos": {"Historial comité": 60, "Aprobado en comité": 50, "Alertas": 34, "Comentario último comité": 40,
+         "anchos": {"Historial comité": 60, "Aprobado en comité": 50, "Alertas": 34, "Falta por recibir": 55, "Comentario último comité": 40,
 
                     "Comentario gestión": 34, "Comentario resumen": 34, "Proveedores cotizados": 34},
 
@@ -992,7 +1009,7 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
 
         "Aprobado en comité", "Monto aprobado (neto)",
 
-        "Fecha primera OC", "Estado recepción", "Fecha recepción", "Días OC → recepción",
+        "Fecha primera OC", "Estado recepción", "Fecha de entrega", "Falta por recibir", "Fecha recepción", "Días OC → recepción",
 
         "Antigüedad (días)", "Días en evaluación", "Monto cotización", "Alertas", "Comentario último comité",
 
@@ -1021,6 +1038,7 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
             "Fecha primera OC": st.column_config.DateColumn(format="DD-MM-YYYY"),
 
             "Fecha recepción": st.column_config.DateColumn(format="DD-MM-YYYY"),
+            "Fecha de entrega": st.column_config.DateColumn(format="DD-MM-YYYY"),
 
         },
 

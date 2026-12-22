@@ -1076,6 +1076,21 @@ def completar_entregas(df):
 
     df.loc[falta & ~df[c_est].isin(["Anulado", "Aprobación parcial", "Proceso Completo"]), c_est] = "Proceso Completo"
 
+    # Aprobación parcial: se muestra la PRIMERA entrega de la requisición y el
+    # ciclo queda abierto (todavía faltan cosas por aprobar, comprar o recibir)
+    parcial = df[c_est] == "Aprobación parcial"
+
+    def primera(n):
+        fechas = [x[1] for x in filas.get(int(n), []) if pd.notna(x[1])] if pd.notna(n) else []
+        return min(fechas) if fechas else pd.NaT
+
+    prim = pd.to_datetime(pd.Series([primera(n) if p else pd.NaT for n, p in zip(numeros, parcial)],
+                                    index=df.index))
+    df[c_ent] = prim.fillna(df[c_ent])
+    df[c_tie] = df[c_tie].astype(float)
+    df.loc[parcial, c_tie] = np.nan
+    falta = falta & ~parcial
+
     # tiempo de ciclo en días hábiles, igual que actualizar_base.py
     ok = falta & df[c_tie].isna() & df[c_req].notna() & (df[c_ent] >= df[c_req])
     if ok.any():
@@ -1086,3 +1101,86 @@ def completar_entregas(df):
         df.loc[ok, c_tie] = dias.astype(float)
 
     return df
+
+
+def faltantes_parciales():
+
+    """
+    {LLave: texto} con lo que falta en cada "Aprobación parcial":
+    OC sin recepción, ítems solicitados sin OC, saldo aprobado sin OC y la
+    nota registrada en el acta. Se compara por cantidades y N° de OC, no ítem
+    a ítem (los nombres cambian entre la requisición y la OC).
+    """
+
+    import re
+
+    df = cargar_datos()
+    p = df[df[COLUMNAS["estado"]] == "Aprobación parcial"]
+
+    if p.empty:
+        return {}
+
+    rec, items, det, com = cargar_recepciones(), cargar_requisiciones(), cargar_detalle_oc(), cargar_comite()
+    n_req = items.groupby(COLUMNAS_REQUISICIONES["llave"]).size()
+    n_oc = det.groupby(COLUMNAS_DETALLE_OC["llave"]).size()
+
+    def unidades(d, cols):
+        return pd.to_numeric(d[cols["cantidad"]], errors="coerce").groupby(d[cols["llave"]]).sum()
+
+    uni_req = unidades(items, COLUMNAS_REQUISICIONES)
+    uni_oc = unidades(det, COLUMNAS_DETALLE_OC)
+
+    out = {}
+
+    for llave, g in p.groupby(COLUMNAS["ordenes"]):
+
+        partes = []
+        nro = int(g[COLUMNAS["nro_orden"]].iloc[0])
+        ocs = {int(x) for x in pd.to_numeric(g["N° OC"], errors="coerce").dropna()} if "N° OC" in g else set()
+
+        # --- OC sin recepción en SEGUIMIENTO
+        r = rec[(rec["N° requisición"] == nro) & rec["Fecha recepción"].notna()] if not rec.empty else rec
+        recibidas = set()
+        for v in (r["OC (planilla recepción)"].dropna() if len(r) else []):
+            recibidas |= {int(x) for x in re.findall(r"\d+", re.sub(r"\.0$", "", str(v)))} - {0}
+
+        if not ocs:
+            partes.append("Falta emitir OC")
+        elif not len(r):
+            partes.append("Sin entregas registradas")
+        elif recibidas & ocs and ocs - recibidas:
+            partes.append("OC sin recepción: " + ", ".join(map(str, sorted(ocs - recibidas))))
+        elif recibidas and not recibidas & ocs:
+            partes.append(f"La OC recibida en SEGUIMIENTO ({', '.join(map(str, sorted(recibidas)))}) "
+                          f"no calza con la base ({', '.join(map(str, sorted(ocs)))})")
+
+        # --- ítems solicitados que no están en ninguna OC (por cantidad)
+        a, b = int(n_req.get(llave, 0)), int(n_oc.get(llave, 0))
+        if ocs and a > b:
+            partes.append(f"{b} de {a} ítems solicitados tienen OC (faltan {a - b})")
+        elif ocs:
+            # mismos ítems, pero quizás se aprobaron menos unidades
+            u_req, u_oc = float(uni_req.get(llave, 0)), float(uni_oc.get(llave, 0))
+            if u_req > u_oc > 0:
+                partes.append(f"{u_oc:g} de {u_req:g} unidades solicitadas tienen OC (faltan {u_req - u_oc:g})")
+
+        # --- saldo aprobado sin OC (último monto aprobado en el acta)
+        if ocs and not com.empty and "LLave" in com:
+            c = com[(com["LLave"] == llave)
+                    & com["Resultado comité"].astype(str).str.lower().str.startswith("aprob")
+                    & com["Monto neto comité"].notna()].sort_values("Fecha comité")
+            if len(c) and "Monto Neto OC" in g:
+                saldo = c["Monto neto comité"].iloc[-1] - g["Monto Neto OC"].sum()
+                if saldo > 1000:
+                    partes.append("Saldo aprobado sin OC: $ " + f"{saldo:,.0f}".replace(",", "."))
+
+        if not partes:
+            partes.append("Sin faltantes detectados en OC ni recepción: revisar si se puede cerrar")
+
+        nota = g["Comentario resumen"].iloc[0] if "Comentario resumen" in g else ""
+        if isinstance(nota, str) and nota.strip():
+            partes.append("Nota del acta: " + " ".join(nota.split()))
+
+        out[llave] = " · ".join(partes)
+
+    return out

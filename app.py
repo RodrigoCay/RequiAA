@@ -1080,7 +1080,8 @@ with tab2:
                 ("Pago", fmt_fecha(fila[COLUMNAS["fecha_pago"]]),
                  pd.notna(fila[COLUMNAS["fecha_pago"]])),
 
-                ("Entrega", fmt_fecha(fila[COLUMNAS["fecha_entrega"]]),
+                ("Primera entrega (parcial)" if estado_actual == "Aprobación parcial" else "Entrega",
+                 fmt_fecha(fila[COLUMNAS["fecha_entrega"]]),
                  pd.notna(fila[COLUMNAS["fecha_entrega"]])),
 
             ],
@@ -1088,6 +1089,14 @@ with tab2:
             progreso
 
         )
+
+        if estado_actual == "Aprobación parcial":
+
+            falta = faltantes_parciales().get(fila[COLUMNAS["ordenes"]])
+
+            if falta:
+
+                aviso(f"Solicitud parcial, aún no está completa. {falta}", "warn")
 
         # ==================================================
         # INFORMACIÓN GENERAL
