@@ -50,6 +50,10 @@ RECEPCION_FUENTES = [
 # Entregas de solicitudes antiguas que no están en SEGUIMIENTO
 ENTREGAS_HISTORICAS_FILE = BASE_DIR / "entregas_historicas.csv"
 
+# Estados corregidos a mano: mandan sobre la base (que se sobrescribe en cada
+# actualización). Para agregar o quitar uno, editar este archivo.
+AJUSTES_FILE = BASE_DIR / "ajustes_manuales.csv"
+
 # =========================================================
 # ARCHIVO DE DETALLE DE OC (ítems por solicitud)
 # =========================================================

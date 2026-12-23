@@ -283,6 +283,10 @@ def _etapa(r):
 
         return "Anulada"
 
+    if r["Estado"] == "Rechazada por comité":
+
+        return "Rechazada en comité"
+
     if r["Tiene OC"]:
 
         est = r["Estado"]
@@ -409,6 +413,8 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
 
         "Comités": primero("Comités"),
 
+        "Ajuste manual": primero("Ajuste manual"),
+
         "Estado comité (resumen)": g["Estado comité (resumen)"].apply(_unicos) if "Estado comité (resumen)" in df else "",
 
         "Comentario gestión": g["Comentario"].apply(_unicos) if "Comentario" in df else "",
@@ -442,6 +448,11 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
     t["N° de comités"] = t["N° de comités"].fillna(t["Comités"]).fillna(0).astype(int)
 
     t["Resultado último comité"] = t["Resultado último comité"].fillna(t["Resultado comité"])
+
+    # rechazo ingresado a mano: manda sobre el acta
+    rech = t["Ajuste manual"].notna() & (t["Estado"] == "Rechazada por comité")
+    t.loc[rech, "Resultado último comité"] = "Rechazado"
+    t.loc[rech, "Fecha último comité (acta)"] = t.loc[rech, "Fecha último comité"]
 
     t["Comentario último comité"] = t["Comentario último comité"].replace("", pd.NA).fillna(t["Comentario comité"])
 
@@ -605,7 +616,7 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
 
 COLUMNAS_REPORTE = [
 
-    "N° requisición", "Etapa actual", "Alertas", "Estado", "Estado Gestión",
+    "N° requisición", "Etapa actual", "Alertas", "Estado", "Ajuste manual", "Estado Gestión",
 
     "Contrato", "Zona", "Empresa solicitante", "Solicitante", "Tipo de compra", "Motivo de compra",
 

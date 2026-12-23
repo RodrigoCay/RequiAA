@@ -1090,6 +1090,10 @@ with tab2:
 
         )
 
+        if isinstance(fila.get("Ajuste manual"), str) and fila.get("Ajuste manual"):
+
+            aviso(f"Estado ajustado a mano. {fila.get('Ajuste manual')}", "info")
+
         if estado_actual == "Aprobación parcial":
 
             falta = faltantes_parciales().get(fila[COLUMNAS["ordenes"]])

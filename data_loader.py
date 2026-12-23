@@ -429,6 +429,8 @@ def _cargar_datos(firma):
 
     df = completar_entregas(df)
 
+    df = aplicar_ajustes(df)
+
     df[COLUMNAS["tipo_pago"]] = df[COLUMNAS["tipo_pago"]].map(normalizar_pago)
 
     df = crear_columnas(df)
@@ -1216,3 +1218,51 @@ def normalizar_pago(v):
             if difflib.SequenceMatcher(None, p, modelo).ratio() >= 0.85:
                 tipos.add(tipo)
     return tipos.pop() if len(tipos) == 1 else v
+
+
+# =====================================================
+# AJUSTES MANUALES DE ESTADO
+# =====================================================
+
+def aplicar_ajustes(df):
+
+    """
+    Aplica ajustes_manuales.csv (N° requisición; Estado; Fecha; Nota).
+
+    El estado del archivo manda sobre el calculado. La fecha se usa según el
+    estado: "Rechazada por comité" -> fecha del último comité;
+    "Proceso Completo" -> fecha de entrega. Si va vacía, no se inventa fecha.
+    """
+
+    from config import AJUSTES_FILE
+
+    df["Ajuste manual"] = None
+
+    if not Path(AJUSTES_FILE).exists():
+        return df
+
+    a = pd.read_csv(AJUSTES_FILE, sep=";", encoding="utf-8-sig", dtype=str)
+    fechas = pd.to_datetime(a["Fecha"], format="%d-%m-%Y", errors="coerce")
+    numeros = pd.to_numeric(df[COLUMNAS["nro_orden"]], errors="coerce")
+
+    for n, estado, f, nota in zip(pd.to_numeric(a["N° requisición"], errors="coerce"),
+                                  a["Estado"], fechas, a["Nota"]):
+
+        fila = numeros == n
+
+        if pd.isna(n) or pd.isna(estado) or not fila.any():
+            continue
+
+        estado = estado.strip()
+        df.loc[fila, COLUMNAS["estado"]] = estado
+        df.loc[fila, "Ajuste manual"] = "" if pd.isna(nota) else nota
+
+        if estado == "Rechazada por comité":
+            df.loc[fila, "Resultado comité"] = "Rechazado"
+            if pd.notna(f):
+                df.loc[fila, "Fecha último comité"] = f
+
+        elif estado == "Proceso Completo" and pd.notna(f):
+            df.loc[fila, COLUMNAS["fecha_entrega"]] = f
+
+    return df
