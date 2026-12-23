@@ -64,7 +64,7 @@ TIPOS_REPORTE = {
 }
 
 # Etapas que se consideran cerradas (no pendientes)
-CERRADAS = ["Anulada", "Proceso completo", "Recibida"]
+CERRADAS = ["Anulado", "Proceso completo", "Recibida"]
 
 TRAMOS = [(-1, 7, "0 a 7 días"), (7, 15, "8 a 15 días"), (15, 30, "16 a 30 días"),
           (30, 60, "31 a 60 días"), (60, 10**6, "Más de 60 días")]
@@ -233,7 +233,7 @@ def _resumen_recepcion(recep_df):
 
         if v <= {"Anulado"}:
 
-            return "Anulada"
+            return "Anulado"
 
         if "Recibido" in v and "Pendiente" in v:
 
@@ -256,7 +256,7 @@ def _resumen_recepcion(recep_df):
 
         "Estado recepción": g["Estado recepción"].apply(
 
-            lambda s: estado(s[s != "Anulado"]) if (s != "Anulado").any() else "Anulada"),
+            lambda s: estado(s[s != "Anulado"]) if (s != "Anulado").any() else "Anulado"),
 
         "Fecha despacho": g["Fecha despacho"].max(),
 
@@ -281,7 +281,7 @@ def _etapa(r):
 
     if r["Anulada"]:
 
-        return "Anulada"
+        return "Anulado"
 
     if r["Estado"] == "Rechazada por comité":
 
@@ -590,7 +590,7 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
 
             a.append("Entrega parcial: faltan cosas por completar")
 
-        if r["Tiene OC"] and r["Estado recepción"] == "Anulada" and r["Etapa actual"] not in CERRADAS:
+        if r["Tiene OC"] and r["Estado recepción"] == "Anulado" and r["Etapa actual"] not in CERRADAS:
 
             a.append("Anulada en planilla de recepción, base con OC vigente")
 
@@ -665,7 +665,7 @@ def filtrar_tipo(t, tipo, incluir_anuladas=False):
 
     if tipo == "Requisiciones sin OC emitida":
 
-        return t[~t["Tiene OC"] & (e != "Anulada")]
+        return t[~t["Tiene OC"] & (e != "Anulado")]
 
     if tipo == "Aprobadas sin OC":
 

@@ -1102,6 +1102,10 @@ def completar_entregas(df):
     df[c_ent] = prim.fillna(df[c_ent])
     df[c_tie] = df[c_tie].astype(float)
     df.loc[parcial, c_tie] = np.nan
+
+    # si la planilla de recepción dice "anulada" y no hay ninguna entrega: Anulado
+    anuladas = {n for n, x in filas.items() if x and all(e == "Anulado" for _, _, e in x)}
+    df.loc[numeros.isin(anuladas) & df[c_ent].isna(), c_est] = "Anulado"
     falta = falta & ~parcial
 
     # tiempo de ciclo en días hábiles, igual que actualizar_base.py
@@ -1264,5 +1268,11 @@ def aplicar_ajustes(df):
 
         elif estado == "Proceso Completo" and pd.notna(f):
             df.loc[fila, COLUMNAS["fecha_entrega"]] = f
+
+            # tiempo de ciclo en días hábiles, igual que el resto de la base
+            for i in df.index[fila]:
+                req = df.at[i, COLUMNAS["fecha_req"]]
+                if pd.notna(req) and f >= req:
+                    df.at[i, COLUMNAS["tiempo"]] = float(len(pd.bdate_range(req, f)))
 
     return df
