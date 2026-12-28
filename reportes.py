@@ -19,6 +19,8 @@ El Excel trae además: Resumen (indicadores + tablas con gráfico),
 historial de comité, ítems solicitados, cotizaciones y OC emitidas.
 """
 
+import re
+
 import pandas as pd
 import streamlit as st
 
@@ -219,7 +221,9 @@ def _resumen_recepcion(recep_df):
 
     cols = ["N° requisición", "Estado recepción", "Fecha despacho", "Fecha probable recepción",
 
-            "Primera recepción", "Fecha recepción", "Entregas registradas", "OC en planilla recepción"]
+            "Primera recepción", "Fecha recepción", "Entregas registradas", "OC en planilla recepción",
+
+            "Comentario seguimiento"]
 
     if recep_df is None or recep_df.empty:
 
@@ -272,6 +276,10 @@ def _resumen_recepcion(recep_df):
 
             lambda s: _unicos(s.map(lambda v: str(int(v)) if isinstance(v, (int, float)) and pd.notna(v) else v), ", ")),
 
+        "Comentario seguimiento": (g["Comentario seguimiento"].apply(lambda s: _unicos(s, " | "))
+
+                                   if "Comentario seguimiento" in r else ""),
+
     }).reset_index()
 
     return out[cols]
@@ -308,7 +316,7 @@ def _etapa(r):
 
                 return "Recepción parcial"
 
-            if "Falta entrega" in est:
+            if "Falta entrega" in est or "Aprobación parcial" in est:
 
                 return "OC emitida, falta entrega"
 
@@ -590,6 +598,14 @@ def tabla_requisiciones(df, comite_df, cotizaciones_df, hoy=None, recepciones_df
 
             a.append("Entrega parcial: faltan cosas por completar")
 
+        com = r.get("Comentario seguimiento")
+
+        if (r["Estado recepción"] not in ("Recibida", "Parcial") and isinstance(com, str)
+
+                and re.search(r"\brecib", com, re.I) and not re.search(r"no\s+recib|sin\s+recib", com, re.I)):
+
+            a.append("SEGUIMIENTO: el comentario dice recibido pero falta 'Fecha Recepcion'")
+
         if r["Tiene OC"] and r["Estado recepción"] == "Anulado" and r["Etapa actual"] not in CERRADAS:
 
             a.append("Anulada en planilla de recepción, base con OC vigente")
@@ -630,7 +646,7 @@ COLUMNAS_REPORTE = [
 
     "Estado recepción", "Fecha despacho", "Fecha probable recepción", "Primera recepción", "Fecha recepción",
 
-    "Entregas registradas", "OC en planilla recepción",
+    "Entregas registradas", "OC en planilla recepción", "Comentario seguimiento",
 
     "Antigüedad (días)", "Tramo antigüedad", "Días req. → cotización", "Días cotización → 1er comité",
 

@@ -916,7 +916,18 @@ def _cargar_recepciones(ruta, hoja, firma):
 
     c_sol = col("solicitud", excluir=("fecha",))
 
-    c_rec = col("recepci", excluir=("probable",))
+    # Fecha de recepción REAL: solo la columna "Fecha Recepcion". No se usan la
+    # fecha esperada / probable / estimada ni las columnas de cálculo de días
+    # ("de la OC a la recepcion real (K-F)"), que también dicen "recepción".
+    NO_REAL = ("probable", "esperad", "estimad", "prevista", "tiempo", "de la ", "del ", "(", "dias", "días")
+
+    c_rec = col("fecha", "recepci", excluir=NO_REAL) or col("recepci", excluir=NO_REAL)
+
+    c_prob = next((c for c in d.columns
+
+                   if "recepci" in c.lower() and any(k in c.lower() for k in ("probable", "esperad", "estimad", "prevista"))
+
+                   and not any(k in c.lower() for k in ("de la ", "del ", "(", "tiempo"))), None)
 
     if c_sol is None or c_rec is None:
 
@@ -938,11 +949,13 @@ def _cargar_recepciones(ruta, hoja, firma):
 
         "Fecha despacho": d[col("despacho")].map(_fecha_mixta) if col("despacho") else pd.NaT,
 
-        "Fecha probable recepción": d[col("probable")].map(_fecha_mixta) if col("probable") else pd.NaT,
+        "Fecha probable recepción": d[c_prob].map(_fecha_mixta) if c_prob else pd.NaT,
 
         "Fecha recepción": d[c_rec].map(_fecha_mixta),
 
         "Estado recepción": d[c_rec].map(_estado_fila),
+
+        "Comentario seguimiento": d[col("coment")].astype("string").str.strip() if col("coment") else pd.NA,
 
     })
 
@@ -962,9 +975,10 @@ def cargar_recepciones():
     """
     Fechas de despacho / recepción por requisición (una fila por OC o entrega).
 
-    Se combinan las fuentes: para cada N° de requisición se usan las filas de
-    la fuente de mayor prioridad que la tenga (la hoja SEGUIMIENTO manda; las
-    planillas antiguas solo completan las requisiciones que no aparecen ahí).
+    Se combinan las fuentes: para cada N° de requisición se usan solo las filas
+    de la fuente de mayor prioridad que la tenga (la hoja SEGUIMIENTO manda,
+    aunque la fila venga sin fecha; las planillas antiguas solo completan las
+    requisiciones que no aparecen en SEGUIMIENTO).
     """
 
     fuentes = []
@@ -977,19 +991,17 @@ def cargar_recepciones():
 
             fuentes.append((f"{ruta.name} › {hoja}", d))
 
-    # para cada requisición: primera fuente que traiga algo (fecha, anulado o
-    # pendiente); si ninguna trae nada, la primera que la tenga
+    # Para cada requisición manda la PRIMERA fuente que la tenga, aunque venga
+    # sin fecha: si SEGUIMIENTO la lista sin "Fecha Recepcion", no está
+    # recibida (no se rellena con la planilla antigua). Las planillas
+    # antiguas solo cubren requisiciones que SEGUIMIENTO no trae.
     elegida = {}
 
-    for paso in ("con_dato", "cualquiera"):
+    for k, (nombre, d) in enumerate(fuentes):
 
-        for k, (nombre, d) in enumerate(fuentes):
+        for n in d["N° requisición"].unique():
 
-            dd = d if paso == "cualquiera" else d[d["Estado recepción"] != "Sin registro"]
-
-            for n in dd["N° requisición"].unique():
-
-                elegida.setdefault(n, k)
+            elegida.setdefault(n, k)
 
     partes, usadas = [], []
 
