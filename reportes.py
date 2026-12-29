@@ -51,6 +51,10 @@ TIPOS_REPORTE = {
     "Falta cotización":
         "Requisiciones que aún no tienen cotización.",
 
+    "Falta recepción (según acta)":
+        "Mismo criterio que la hoja SEGUIMIENTO del acta: aprobadas (total o parcial) por el comité y sin "
+        "'Fecha Recepcion'. Incluye aprobaciones parciales y compras sin OC en la base (FXR).",
+
     "Con OC, falta entrega":
         "Tienen OC emitida y no figuran recibidas (o solo parcialmente) en la planilla de recepción.",
 
@@ -223,7 +227,7 @@ def _resumen_recepcion(recep_df):
 
             "Primera recepción", "Fecha recepción", "Entregas registradas", "OC en planilla recepción",
 
-            "Comentario seguimiento"]
+            "Comentario seguimiento", "Estado comité (SEGUIMIENTO)", "Falta recepción (acta)"]
 
     if recep_df is None or recep_df.empty:
 
@@ -253,6 +257,24 @@ def _resumen_recepcion(recep_df):
 
         return "Sin registro"
 
+    # Falta recepción según el acta: fila aprobada (total o parcial), sin fecha
+    # y sin un texto que la descarte ("anulada", "no ejecutado", "sin aprobacion")
+    if "Estado comité (SEGUIMIENTO)" not in r:
+
+        r["Estado comité (SEGUIMIENTO)"] = pd.NA
+
+    if "Texto recepción" not in r:
+
+        r["Texto recepción"] = pd.NA
+
+    aprobada = r["Estado comité (SEGUIMIENTO)"].astype("string").str.lower().str.startswith("aprob").fillna(False)
+
+    descartada = r["Texto recepción"].astype("string").str.contains(
+
+        r"anul|no ejec|sin aprob|rechaz", case=False, regex=True).fillna(False)
+
+    r["_falta"] = (aprobada & r["Fecha recepción"].isna() & ~descartada).astype(bool)
+
     # anulados no cuentan como entrega si hay otras filas
     g = r.groupby("N° requisición")
 
@@ -279,6 +301,10 @@ def _resumen_recepcion(recep_df):
         "Comentario seguimiento": (g["Comentario seguimiento"].apply(lambda s: _unicos(s, " | "))
 
                                    if "Comentario seguimiento" in r else ""),
+
+        "Estado comité (SEGUIMIENTO)": g["Estado comité (SEGUIMIENTO)"].apply(_unicos),
+
+        "Falta recepción (acta)": g["_falta"].any(),
 
     }).reset_index()
 
@@ -646,7 +672,7 @@ COLUMNAS_REPORTE = [
 
     "Estado recepción", "Fecha despacho", "Fecha probable recepción", "Primera recepción", "Fecha recepción",
 
-    "Entregas registradas", "OC en planilla recepción", "Comentario seguimiento",
+    "Entregas registradas", "OC en planilla recepción", "Estado comité (SEGUIMIENTO)", "Comentario seguimiento",
 
     "Antigüedad (días)", "Tramo antigüedad", "Días req. → cotización", "Días cotización → 1er comité",
 
@@ -678,6 +704,10 @@ def filtrar_tipo(t, tipo, incluir_anuladas=False):
         t = t[~t["Anulada"]]
 
     e = t["Etapa actual"]
+
+    if tipo == "Falta recepción (según acta)":
+
+        return t[t["Falta recepción (acta)"].eq(True)]
 
     if tipo == "Requisiciones sin OC emitida":
 
@@ -987,6 +1017,12 @@ def mostrar_reportes(df, comite_df, requisiciones_df, cotizaciones_df, detalle_o
     incluir_anuladas = c2.checkbox("Incluir anuladas", value=False, key="reporte_anuladas")
 
     st.caption(TIPOS_REPORTE[tipo])
+
+    if tipo == "Falta recepción (según acta)" and st.session_state.get("filtro_estado"):
+
+        aviso("Tienes un filtro de Estado activo: puede dejar fuera requisiciones que en el acta "
+
+              "están sin recepción. Quítalo para que cuadre con SEGUIMIENTO.", "info")
 
     hoy = _hoy()
 

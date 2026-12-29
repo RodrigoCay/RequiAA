@@ -12,6 +12,9 @@ Uso:
 """
 import io
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
+TZ_CL = ZoneInfo("America/Santiago")
 
 import pandas as pd
 
@@ -173,7 +176,7 @@ def excel_formato(hojas, titulo="", filtros=""):
             # ---------------------------------------------
             if h.get("bloques"):
                 ws.write_string(2, 0, (h.get("nota") + "  ·  " if h.get("nota") else "") +
-                                f"Generado el {datetime.now():%d-%m-%Y %H:%M}", f_sub)
+                                f"Generado el {datetime.now(TZ_CL):%d-%m-%Y %H:%M}", f_sub)
                 r = 4
                 anchos_max = {}
                 for b in h["bloques"]:
@@ -212,7 +215,7 @@ def excel_formato(hojas, titulo="", filtros=""):
 
             d = preparar(h["df"])
             ws.write_string(2, 0, (h.get("nota") + "  ·  " if h.get("nota") else "") +
-                            f"{len(d):,} filas  ·  Generado el {datetime.now():%d-%m-%Y %H:%M}".replace(",", "."), f_sub)
+                            f"{len(d):,} filas  ·  Generado el {datetime.now(TZ_CL):%d-%m-%Y %H:%M}".replace(",", "."), f_sub)
 
             r0 = 4
             ultima, tipos, anchos = escribir_tabla(ws, d, r0, totales=h.get("totales", True),

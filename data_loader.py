@@ -717,9 +717,40 @@ def cargar_info():
         return {}
 
 
+def _firma_codigo():
+
+    """
+    Firma del código que calcula los datos. Va en la clave de la caché para
+    que, al publicar un cambio de reglas, la app no siga mostrando estados
+    calculados con la versión anterior.
+    """
+
+    carpeta = Path(__file__).resolve().parent
+
+    return tuple(firma_archivo(carpeta / n) for n in ("data_loader.py", "config.py"))
+
+
 def cargar_datos():
 
-    return _cargar_datos(firma_archivo(EXCEL_FILE))
+    # el estado depende de la base, de las fuentes de recepción, de los
+    # archivos auxiliares (.csv) y del código: si cambia cualquiera, se recalcula
+    from config import RECEPCION_FUENTES
+
+    carpeta = Path(__file__).resolve().parent
+
+    firma = (
+
+        firma_archivo(EXCEL_FILE),
+
+        tuple(firma_archivo(r) for r, _ in RECEPCION_FUENTES),
+
+        tuple((f.name, firma_archivo(f)) for f in sorted(carpeta.glob("*.csv"))),
+
+        _firma_codigo(),
+
+    )
+
+    return _cargar_datos(firma)
 
 
 def cargar_detalle_oc():
@@ -955,6 +986,10 @@ def _cargar_recepciones(ruta, hoja, firma):
 
         "Estado recepción": d[c_rec].map(_estado_fila),
 
+        "Estado comité (SEGUIMIENTO)": d[col("estado", "comit")].astype("string").str.strip() if col("estado", "comit") else pd.NA,
+
+        "Texto recepción": d[c_rec].map(lambda v: v.strip() if isinstance(v, str) else pd.NA),
+
         "Comentario seguimiento": d[col("coment")].astype("string").str.strip() if col("coment") else pd.NA,
 
     })
@@ -985,7 +1020,7 @@ def cargar_recepciones():
 
     for ruta, hoja in _fuentes_recepcion():
 
-        d = _cargar_recepciones(str(ruta), hoja, firma_archivo(ruta))
+        d = _cargar_recepciones(str(ruta), hoja, (firma_archivo(ruta), _firma_codigo()))
 
         if not d.empty:
 
